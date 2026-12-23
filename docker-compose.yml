@@ -1,0 +1,95 @@
+# Three cache nodes, a private Redis for each, traffic, and the dashboard:
+#
+#   docker compose up --build        then open http://localhost:8080
+#
+# LECAR_POLICY and LECAR_CAPACITY (keys per node) can be set in the environment.
+# Every published port is bound to localhost, because nothing here asks for a password.
+
+x-node: &node
+  build: .
+  command: ["node"]
+
+x-node-env: &node-env
+  LECAR_POLICY: ${LECAR_POLICY:-lecar}
+  LECAR_CAPACITY: ${LECAR_CAPACITY:-200}
+
+# The cache node decides what to evict, so Redis must refuse writes rather than evict
+# by itself. It keeps nothing on disk: it only has to outlive a restart of its node.
+x-redis: &redis
+  image: redis:7.2-alpine
+  command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 2s
+    timeout: 2s
+    retries: 15
+
+x-cluster: &cluster
+  LECAR_NODES: node-1=node-1:7001,node-2=node-2:7001,node-3=node-3:7001
+
+x-after-nodes: &after-nodes
+  node-1: {condition: service_healthy}
+  node-2: {condition: service_healthy}
+  node-3: {condition: service_healthy}
+
+services:
+  redis-1: *redis
+  redis-2: *redis
+  redis-3: *redis
+
+  node-1:
+    <<: *node
+    environment:
+      <<: *node-env
+      LECAR_NODE_ID: node-1
+      LECAR_REDIS_URL: redis://redis-1:6379/0
+    ports: ["127.0.0.1:7001:7001"]
+    depends_on:
+      redis-1: {condition: service_healthy}
+
+  node-2:
+    <<: *node
+    environment:
+      <<: *node-env
+      LECAR_NODE_ID: node-2
+      LECAR_REDIS_URL: redis://redis-2:6379/0
+    ports: ["127.0.0.1:7002:7001"]
+    depends_on:
+      redis-2: {condition: service_healthy}
+
+  node-3:
+    <<: *node
+    environment:
+      <<: *node-env
+      LECAR_NODE_ID: node-3
+      LECAR_REDIS_URL: redis://redis-3:6379/0
+    ports: ["127.0.0.1:7003:7001"]
+    depends_on:
+      redis-3: {condition: service_healthy}
+
+  dashboard:
+    build: .
+    command: ["dashboard"]
+    environment:
+      <<: *cluster
+      LECAR_DASHBOARD_HOST: 0.0.0.0
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: *after-nodes
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 4s
+      start_period: 20s
+      retries: 3
+
+  load:
+    build: .
+    command: ["load", "--workload", "cycle", "--rate", "1000"]
+    environment:
+      <<: *cluster
+      LECAR_DASHBOARD: http://dashboard:8080
+    depends_on:
+      <<: *after-nodes
+      dashboard: {condition: service_healthy}
+    healthcheck:
+      disable: true

@@ -1,0 +1,7 @@
+# Send only what the image needs.
+*
+!pyproject.toml
+!README.md
+!src
+**/__pycache__
+**/*.egg-info
