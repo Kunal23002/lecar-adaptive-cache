@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeCaR cache</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8a7 7 0 0 1 14 0z' fill='%23257de0'/%3E%3Cpath d='M1 9a7 7 0 0 0 14 0z' fill='%23f47230'/%3E%3C/svg%3E">
+<style>
+/* Blue and orange mean LRU and LFU everywhere on this page and are used for nothing else. */
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --quiet: #efefef;
+  --track: #e7e7e7;
+  --bar: #8a8a8a;
+  --both: #b4b4b4;
+  --lru: #257de0;
+  --lfu: #f47230;
+  --good: #0aac23;
+  --critical: #dc3c3d;
+  --shadow: 0 2px 10px rgba(11, 11, 11, 0.14), 0 0 0 1px rgba(11, 11, 11, 0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919;
+    --raised: #252525;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --quiet: #2a2a2a;
+    --track: #303030;
+    --bar: #8a8a8a;
+    --both: #6a6a6a;
+    --lru: #338ced;
+    --lfu: #e76624;
+    --shadow: 0 2px 12px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* or the display rules below would win */
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.page { max-width: 1160px; margin: 0 auto; padding: 24px 24px 48px; }
+h1, h2, p, figure, dl, dd { margin: 0; }
+h1 { font-size: 20px; line-height: 1.3; font-weight: 600; }
+h2 { font-size: 16px; line-height: 1.35; font-weight: 600; }
+.note { color: var(--ink-2); max-width: 68ch; }
+
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: end; }
+.range { display: flex; border: 0; margin: 0; padding: 0; gap: 2px; }
+.range legend { float: left; margin-right: 8px; padding: 0; line-height: 32px; color: var(--ink-2); }
+.range label { position: relative; }
+.range input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.range span { display: block; padding: 0 12px; line-height: 32px; border-radius: 6px; color: var(--ink-2); }
+.range input:hover + span { background: var(--quiet); }
+.range input:checked + span { background: var(--quiet); color: var(--ink); font-weight: 600; }
+.range input:focus-visible + span, svg:focus-visible, summary:focus-visible, .scroll:focus-visible {
+  outline: 2px solid var(--ink); outline-offset: 2px;
+}
+
+#lost {
+  margin-top: 16px; padding: 10px 14px; border-radius: 6px; background: var(--quiet);
+}
+.stale .live { opacity: 0.45; }
+
+.figures {
+  display: grid; grid-template-columns: minmax(220px, 1.5fr) repeat(4, minmax(0, 1fr));
+  align-items: end; gap: 20px 24px;
+  margin: 24px 0 36px; padding: 20px 0; border-block: 1px solid var(--grid);
+}
+.figures dt { color: var(--ink-2); }
+.figures > div { display: flex; flex-direction: column; }
+.figures dd { font-size: 22px; line-height: 1.25; font-weight: 600; }
+.figures .hero dd { font-size: 60px; line-height: 1; letter-spacing: -0.02em; margin-top: 4px; }
+.figures .hero .none { color: var(--ink-2); font-weight: 400; }
+
+.plots { position: relative; }
+.head { display: flex; flex-wrap: wrap; gap: 8px 32px; justify-content: space-between; align-items: end; margin-bottom: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; list-style: none; margin: 0; padding: 0; color: var(--ink-2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.is-lru { background: var(--lru); }
+.is-lfu { background: var(--lfu); }
+.is-both { background: var(--both); }
+#initials { margin-bottom: 8px; }
+#hit-section { margin-top: 32px; }
+svg.plot { display: block; width: 100%; touch-action: pan-y; cursor: crosshair; border-radius: 2px; }
+svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink-2); }
+svg .name { font-size: 14px; font-weight: 600; fill: var(--ink); }
+svg .lead { font-weight: 600; fill: var(--ink); }
+svg .tick { font-variant-numeric: tabular-nums; }
+.grid { stroke: var(--grid); }
+.mid { stroke: var(--axis); }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.cross { stroke: var(--ink-2); }
+.empty { padding: 4px 0 8px; color: var(--ink-2); }
+
+#tip {
+  position: absolute; z-index: 2; top: 0; left: 0; padding: 10px 12px; border-radius: 6px;
+  background: var(--raised); box-shadow: var(--shadow); pointer-events: none; white-space: nowrap;
+}
+#tip p { color: var(--ink-2); margin-bottom: 4px; }
+#tip th { font-weight: 400; color: var(--ink-2); text-align: left; padding: 1px 0; }
+#tip td, #tip thead th + th { padding: 1px 0 1px 18px; text-align: right; font-variant-numeric: tabular-nums; }
+#tip td { font-weight: 600; }
+#tip table { border-collapse: collapse; }
+.key { display: inline-block; width: 12px; height: 2px; margin-right: 6px; vertical-align: 4px; }
+
+details { margin-top: 16px; }
+summary { color: var(--ink-2); cursor: pointer; width: fit-content; }
+.scroll { max-height: 320px; overflow: auto; margin-top: 8px; border-block: 1px solid var(--grid); }
+.data { border-collapse: collapse; min-width: 100%; font-variant-numeric: tabular-nums; }
+.data th, .data td { padding: 6px 16px 6px 0; text-align: right; white-space: nowrap; }
+.data th:first-child, .data td:first-child, .data th:nth-child(2), .data td:nth-child(2) { text-align: left; }
+.data thead th { position: sticky; top: 0; background: var(--surface); font-weight: 600; box-shadow: 0 1px var(--grid); }
+
+#nodes-section { margin-top: 40px; }
+.nodes { width: 100%; border-collapse: collapse; }
+.nodes th, .nodes td { padding: 12px 20px 12px 0; text-align: left; vertical-align: top; border-top: 1px solid var(--grid); }
+.nodes thead th { padding-block: 6px; font-weight: 400; color: var(--ink-2); border-top: 0; vertical-align: bottom; }
+.nodes tbody th { font-weight: 600; }
+.nodes small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-2); }
+.nodes td { font-variant-numeric: tabular-nums; }
+.down td:not(.state) { color: var(--ink-2); }
+.state { white-space: nowrap; }
+.state svg { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+.meter { display: block; width: 100%; max-width: 120px; height: 4px; margin-top: 6px; border-radius: 2px; background: var(--track); }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--bar); }
+.split { display: flex; gap: 2px; width: 100%; max-width: 200px; height: 4px; margin: 6px 0 4px; border-radius: 2px; overflow: hidden; }
+
+@media (max-width: 860px) {
+  .page { padding: 16px 16px 40px; }
+  .figures { grid-template-columns: 1fr 1fr; margin: 16px 0 28px; }
+  .figures .hero { grid-column: 1 / -1; }
+  .nodes, .nodes tbody, .nodes tr, .nodes th, .nodes td { display: block; }
+  .nodes thead { display: none; }
+  .nodes tr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; padding: 16px 0; border-top: 1px solid var(--grid); }
+  .nodes tbody th, .nodes td { padding: 0; border: 0; }
+  .nodes td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-2); }
+  .nodes .wide { grid-column: 1 / -1; }
+}
+</style>
+</head>
+<body>
+<div class="page" id="page">
+  <header>
+    <div>
+      <h1>LeCaR cache</h1>
+      <p class="note" id="summary">Waiting for the first sample.</p>
+    </div>
+    <fieldset class="range" id="range">
+      <legend>Show the last</legend>
+      <label><input type="radio" name="range" value="120"><span>2 min</span></label>
+      <label><input type="radio" name="range" value="300" checked><span>5 min</span></label>
+      <label><input type="radio" name="range" value="600"><span>10 min</span></label>
+    </fieldset>
+  </header>
+
+  <p id="lost" role="status" hidden>No answer from the dashboard server. The numbers below are the last ones it sent. Trying again every second.</p>
+
+  <main class="live">
+    <dl class="figures">
+      <div class="hero"><dt>Hit ratio, last 5 seconds</dt><dd id="hit">–</dd></div>
+      <div><dt>Reads per second</dt><dd id="reads">–</dd></div>
+      <div><dt>Keys held</dt><dd id="keys">–</dd></div>
+      <div><dt>Evictions per second</dt><dd id="evictions">–</dd></div>
+      <div><dt>Expirations per second</dt><dd id="expirations">–</dd></div>
+    </dl>
+
+    <div class="plots" id="plots">
+      <section aria-labelledby="weights-title">
+        <div class="head">
+          <div>
+            <h2 id="weights-title">Which expert each node trusts</h2>
+            <p class="note only-weights">A full node evicts by LRU or by LFU at random, in proportion to these weights. An expert loses weight when a key it threw out is asked for again.</p>
+          </div>
+          <ul class="legend only-weights">
+            <li><i class="is-lru"></i>LRU, evict the least recently used</li>
+            <li><i class="is-lfu"></i>LFU, evict the least frequently used</li>
+          </ul>
+        </div>
+        <p class="empty" id="no-weights" hidden></p>
+        <p class="note" id="initials" hidden></p>
+        <svg class="plot" id="weights" role="img" tabindex="0" aria-label="LRU and LFU weight of each node over time"></svg>
+      </section>
+      <section id="hit-section" aria-labelledby="hit-title">
+        <div class="head">
+          <div>
+            <h2 id="hit-title">Cluster hit ratio</h2>
+            <p class="note">Share of reads answered from the cache, averaged over 5 seconds.</p>
+          </div>
+        </div>
+        <svg class="plot" id="ratio" role="img" tabindex="0" aria-label="Cluster hit ratio over time"></svg>
+      </section>
+      <div id="tip" hidden></div>
+    </div>
+
+    <details id="samples">
+      <summary>Show both charts as a table</summary>
+      <div class="scroll" tabindex="0" role="region" aria-label="Samples, newest first"><table class="data" id="data"></table></div>
+    </details>
+
+    <section id="nodes-section" aria-labelledby="nodes-title">
+      <div class="head">
+        <h2 id="nodes-title">Nodes</h2>
+        <ul class="legend only-weights">
+          <li><i class="is-lru"></i>LRU's choice</li>
+          <li><i class="is-lfu"></i>LFU's choice</li>
+          <li><i class="is-both"></i>both named the same key</li>
+        </ul>
+      </div>
+      <table class="nodes">
+        <thead><tr>
+          <th scope="col">Node</th><th scope="col">State</th><th scope="col">Keys held</th>
+          <th scope="col">Share of the ring</th><th scope="col">Hit ratio since start</th>
+          <th scope="col">Evictions</th><th scope="col">Who chose the victims</th>
+          <th scope="col">Expirations</th><th scope="col">Running for</th>
+        </tr></thead>
+        <tbody id="nodes"></tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+// Node names, policy names and phases come off the network. They reach the page only
+// through textContent and setAttribute, never as markup.
+
+const $ = id => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+const LEFT = 48, RIGHT = 8, GAP_S = 5, KEEP = 600;
+
+const state = { samples: [], latest: null, range: 300, hover: null };
+
+function build(node, attrs, children) {
+  for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, value);
+  node.append(...[].concat(children === undefined ? [] : children));
+  return node;
+}
+const svg = (tag, attrs, children) => build(document.createElementNS(SVG, tag), attrs, children);
+const html = (tag, attrs, children) => build(document.createElement(tag), attrs, children);
+
+const isNumber = v => typeof v === "number" && isFinite(v);
+const count = v => isNumber(v) ? Math.round(v).toLocaleString("en-US") : "–";
+const rate = v => !isNumber(v) ? "–" : v > 0 && v < 10 ? v.toFixed(1) : count(v);
+const percent = v => isNumber(v) ? (v * 100).toFixed(1) + "%" : "–";
+const held = (size, capacity) => capacity ? count(size) + " of " + count(capacity) : "–";
+const weight = v => isNumber(v) ? v.toFixed(2) : "–";
+const readable = phase => String(phase).replace(/_/g, "-");
+const clock = (t, seconds = true) => new Date(t * 1000).toLocaleTimeString("en-GB",
+  seconds ? {} : { hour: "2-digit", minute: "2-digit" });
+function duration(s) {
+  if (!isNumber(s)) return "–";
+  if (s < 60) return Math.floor(s) + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min " + Math.floor(s % 60) + " s";
+  return Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min";
+}
+
+/* Time axis, shared by both charts so that a phase lines up with its effect. */
+
+function visible() {
+  const all = state.samples;
+  return all.length ? all.filter(s => s.t >= all[all.length - 1].t - state.range) : [];
+}
+
+function timeScale(samples, width) {
+  const end = samples[samples.length - 1].t;
+  const start = Math.min(samples[0].t, end - 60);
+  const span = width - LEFT - RIGHT;
+  return {
+    start, end,
+    x: t => LEFT + (t - start) / (end - start) * span,
+    t: x => start + (x - LEFT) / span * (end - start),
+  };
+}
+
+function timeAxis(scale, width, y) {
+  const fits = Math.max(2, Math.floor((width - LEFT - RIGHT) / 90));
+  const step = [10, 15, 30, 60, 120, 300].find(s => (scale.end - scale.start) / s <= fits) || 600;
+  const ticks = [];
+  for (let t = Math.ceil(scale.start / step) * step; t <= scale.end; t += step) {
+    const x = scale.x(t);
+    if (x < LEFT + 24 || x > width - 26) continue;
+    ticks.push(svg("text", { x, y, "text-anchor": "middle", class: "tick" }, clock(t, step < 60)));
+  }
+  return ticks;
+}
+
+function phaseRuns(samples) {
+  const runs = [];
+  for (const s of samples) {
+    const last = runs[runs.length - 1];
+    if (last && last.phase === s.phase) last.end = s.t;
+    else {
+      if (last) last.end = s.t;
+      runs.push({ phase: s.phase, start: s.t, end: s.t });
+    }
+  }
+  return runs;
+}
+
+/** SVG path data for a series, broken wherever a value is missing. */
+function paths(samples, value, scale, y, base) {
+  const parts = [];
+  let part = null, before = null;
+  for (const s of samples) {
+    const v = value(s);
+    if (!isNumber(v)) { part = null; continue; }
+    if (!part || s.t - before > GAP_S) parts.push(part = []);
+    part.push([scale.x(s.t).toFixed(1), y(v).toFixed(1)]);
+    before = s.t;
+  }
+  const line = parts.map(p => "M" + p.map(xy => xy.join(" ")).join("L")).join("");
+  const area = parts.map(p => "M" + p[0][0] + " " + base + "L" + p.map(xy => xy.join(" ")).join("L")
+    + "L" + p[p.length - 1][0] + " " + base + "Z").join("");
+  return { line, area };
+}
+
+const rule = (x1, x2, y, cls) => svg("line", { x1, x2, y1: y, y2: y, class: cls, "shape-rendering": "crispEdges" });
+const upright = (x, y1, y2, cls) => svg("line", { x1: x, x2: x, y1, y2, class: cls, "shape-rendering": "crispEdges" });
+const dot = (x, y, color) => svg("circle", { cx: x, cy: y, r: 4, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
+
+/* Weights: one strip per node, LRU above the middle and LFU below. */
+
+const charts = {};
+const pen = document.createElement("canvas").getContext("2d");
+pen.font = "12px system-ui, -apple-system, 'Segoe UI', sans-serif";
+const textWidth = text => pen.measureText(text).width;
+const favoured = w => "var(--" + (w > 0.5 ? "lru" : w < 0.5 ? "lfu" : "ink-2") + ")";
+
+function drawWeights(samples) {
+  const chart = $("weights");
+  const nodes = state.latest.nodes;
+  const weighted = nodes.filter(n => samples.some(s => isNumber((s.w_lru || {})[n.id])));
+  const silent = $("no-weights");
+  silent.hidden = weighted.length > 0;
+  chart.style.display = weighted.length ? "" : "none";
+  for (const part of document.querySelectorAll(".only-weights")) part.hidden = !weighted.length;
+  if (!weighted.length) {
+    const names = [...new Set(nodes.map(n => n.policy).filter(Boolean))];
+    silent.textContent = names.length
+      ? "These nodes run " + names.join(" and ") + ", which has no experts to weigh. Start them with LECAR_POLICY=lecar to see this chart."
+      : "No node has answered yet.";
+    $("initials").hidden = true;
+    charts.weights = null;
+    return;
+  }
+
+  const width = chart.clientWidth || 800;
+  const plot = width < 600 ? 84 : 112, title = 26, gap = 16;
+  const runs = phaseRuns(samples).filter(r => r.phase);
+  const ribbon = runs.length ? 30 : 0;
+  const height = ribbon + weighted.length * (title + plot + gap) + 12;
+  const scale = timeScale(samples, width);
+  const right = width - RIGHT;
+  const parts = [];
+
+  if (ribbon) parts.push(svg("text", { x: LEFT - 8, y: 14, "text-anchor": "end" }, "Traffic"));
+  const blocks = runs.map((run, i) => {
+    const x = scale.x(run.start);
+    return { x, w: scale.x(run.end) - x - (i < runs.length - 1 ? 2 : 0), name: readable(run.phase) };
+  });
+  // Initials take over once some name fits none of its blocks. The first and last block
+  // don't count, because the window cuts them short.
+  const whole = blocks.slice(1, -1), names = list => [...new Set(list.map(b => b.name))];
+  const named = names(whole).every(name => whole.some(b => b.name === name && textWidth(name) + 8 <= b.w));
+  const initial = name => name[0].toUpperCase();
+  $("initials").hidden = named;
+  if (!named) $("initials").textContent = "Traffic: "
+    + names(blocks).sort().map(name => initial(name) + " " + name).join(", ") + ".";
+  for (const { x, w, name } of blocks) {
+    if (w < 1) continue;
+    const label = named ? name : initial(name), spare = w - textWidth(label);
+    parts.push(svg("rect", { x, y: 0, width: w, height: 20, rx: 3, fill: "var(--quiet)" }));
+    if (spare >= (named ? 8 : 0)) parts.push(svg("text", { x: x + Math.min(8, spare / 2), y: 14 }, label));
+  }
+
+  const strips = weighted.map((node, i) => {
+    const top = ribbon + i * (title + plot + gap) + title, bottom = top + plot, mid = top + plot / 2;
+    const y = w => bottom - 4 - w * (plot - 8);
+    const value = s => (s.w_lru || {})[node.id];
+    const { line, area } = paths(samples, value, scale, y, mid);
+    const now = value(samples[samples.length - 1]);
+
+    parts.push(svg("text", { x: LEFT, y: top - 9, class: "name" }, node.id));
+    const reading = !node.up
+      ? [svg("tspan", { class: "lead" }, "down"), width < 600 ? "" : ", the next node on the ring takes its keys"]
+      : !isNumber(now) ? ["runs " + node.policy + ", which has no weights"]
+      : [svg("tspan", now > 0.5 ? { class: "lead" } : {}, "LRU " + weight(now)),
+         svg("tspan", now < 0.5 ? { dx: 12, class: "lead" } : { dx: 12 }, "LFU " + weight(1 - now))];
+    parts.push(svg("text", { x: right, y: top - 9, "text-anchor": "end", class: "tick" }, reading));
+
+    parts.push(rule(LEFT, right, top, "grid"), rule(LEFT, right, bottom, "grid"), rule(LEFT, right, mid, "mid"));
+    for (const run of runs) if (run.start > scale.start) parts.push(upright(scale.x(run.start) - 1, top, bottom, "grid"));
+    for (const [text, at] of [["LRU", top + 12], ["even", mid + 4], ["LFU", bottom - 4]])
+      parts.push(svg("text", { x: LEFT - 8, y: at, "text-anchor": "end" }, text));
+
+    // An even weight favours neither expert, so on the middle the line stays grey.
+    parts.push(svg("path", { d: line, class: "line", stroke: favoured(0.5) }));
+    for (const [name, from, to] of [["lru", top, mid - 1], ["lfu", mid + 1, bottom]]) {
+      const clip = "clip-" + name + "-" + i, color = "var(--" + name + ")";
+      parts.push(
+        svg("clipPath", { id: clip }, svg("rect", { x: LEFT, y: from, width: right - LEFT + RIGHT, height: to - from })),
+        svg("g", { "clip-path": "url(#" + clip + ")" }, [
+          svg("path", { d: area, fill: color, "fill-opacity": 0.16 }),
+          svg("path", { d: line, class: "line", stroke: color }),
+        ]));
+    }
+    if (isNumber(now)) parts.push(dot(scale.x(scale.end), y(now), favoured(now)));
+    return { value, y, top, bottom, color: favoured };
+  });
+
+  parts.push(...timeAxis(scale, width, height - 6));
+  finish(chart, "weights", parts, { scale, height, strips });
+}
+
+function drawRatio(samples) {
+  const chart = $("ratio");
+  const width = chart.clientWidth || 800, top = 8, plot = width < 600 ? 110 : 140, bottom = top + plot, height = bottom + 26;
+  const scale = timeScale(samples, width), right = width - RIGHT;
+  const y = v => bottom - v * plot;
+  const parts = [];
+  phaseRuns(samples).forEach(run => {
+    if (run.phase && run.start > scale.start) parts.push(upright(scale.x(run.start) - 1, top, bottom, "grid"));
+  });
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    parts.push(rule(LEFT, right, y(v), v ? "grid" : "mid"));
+    parts.push(svg("text", { x: LEFT - 8, y: y(v) + 4, "text-anchor": "end", class: "tick" }, v * 100 + "%"));
+  }
+  const value = s => s.hit_ratio;
+  const { line, area } = paths(samples, value, scale, y, bottom);
+  parts.push(
+    svg("path", { d: area, fill: "var(--ink)", "fill-opacity": 0.06 }),
+    svg("path", { d: line, class: "line", stroke: "var(--ink)" }));
+  const now = value(samples[samples.length - 1]);
+  if (isNumber(now)) parts.push(dot(scale.x(scale.end), y(now), "var(--ink)"));
+  parts.push(...timeAxis(scale, width, height - 6));
+  finish(chart, "ratio", parts, { scale, height, strips: [{ value, y, top, bottom, color: () => "var(--ink)" }] });
+}
+
+function finish(chart, name, parts, info) {
+  const overlay = svg("g");
+  chart.setAttribute("height", info.height);
+  chart.replaceChildren(...parts, overlay);
+  charts[name] = { ...info, chart, overlay };
+}
+
+/* Hover and keyboard: one position in time, marked on both charts. */
+
+function nearest(t) {
+  const samples = visible();
+  let best = samples[0];
+  for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
+  return best;
+}
+
+function drawHover() {
+  const tip = $("tip");
+  const sample = state.hover && state.samples.length ? nearest(state.hover.t) : null;
+  for (const c of Object.values(charts)) {
+    if (!c) continue;
+    c.overlay.replaceChildren();
+    if (!sample) continue;
+    const x = c.scale.x(sample.t);
+    for (const strip of c.strips) {
+      c.overlay.append(upright(x, strip.top, strip.bottom, "cross"));
+      const v = strip.value(sample);
+      if (isNumber(v)) c.overlay.append(dot(x, strip.y(v), strip.color(v)));
+    }
+  }
+  tip.hidden = !sample;
+  if (!sample) return;
+
+  const key = color => html("span", { class: "key", style: "background:var(--" + color + ")" });
+  const rows = [];
+  const nodes = state.latest.nodes.filter(n => isNumber((sample.w_lru || {})[n.id]));
+  const table = html("table");
+  if (nodes.length) {
+    table.append(html("thead", {}, html("tr", {}, [html("th"), html("th", {}, [key("lru"), "LRU"]), html("th", {}, [key("lfu"), "LFU"])])));
+    for (const n of nodes) {
+      const w = sample.w_lru[n.id];
+      rows.push(html("tr", {}, [html("th", {}, n.id), html("td", {}, weight(w)), html("td", {}, weight(1 - w))]));
+    }
+  }
+  rows.push(html("tr", {}, [html("th", {}, [key("ink"), "Hit ratio"]), html("td", { colspan: 2 }, percent(sample.hit_ratio))]));
+  table.append(html("tbody", {}, rows));
+  tip.replaceChildren(html("p", {}, clock(sample.t) + (sample.phase ? ", " + readable(sample.phase) : "")), table);
+
+  const c = charts[state.hover.chart] || charts.ratio;
+  const box = c.chart.getBoundingClientRect(), outer = $("plots").getBoundingClientRect();
+  const x = box.left - outer.left + c.scale.x(sample.t);
+  const flip = x + 14 + tip.offsetWidth > outer.width;
+  const y = box.top - outer.top + Math.min(state.hover.y, box.height - tip.offsetHeight);
+  tip.style.transform = "translate(" + Math.max(0, flip ? x - 14 - tip.offsetWidth : x + 14) + "px," + Math.max(0, y) + "px)";
+}
+
+for (const name of ["weights", "ratio"]) {
+  const chart = $(name);
+  const point = event => {
+    if (!charts[name]) return;
+    const box = chart.getBoundingClientRect();
+    state.hover = { chart: name, t: charts[name].scale.t(event.clientX - box.left), y: event.clientY - box.top + 12 };
+    drawHover();
+  };
+  const clear = () => { state.hover = null; drawHover(); };
+  chart.addEventListener("pointermove", point);
+  chart.addEventListener("pointerdown", point);
+  chart.addEventListener("pointerleave", clear);
+  chart.addEventListener("blur", clear);
+  chart.addEventListener("keydown", event => {
+    const samples = visible();
+    if (!samples.length) return;
+    if (event.key === "Escape") return clear();
+    const at = state.hover ? samples.indexOf(nearest(state.hover.t)) : samples.length - 1;
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: samples.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const sample = samples[Math.min(Math.max(to, 0), samples.length - 1)];
+    state.hover = { chart: name, t: sample.t, y: 40 };
+    drawHover();
+  });
+}
+
+/* Everything that isn't a chart. */
+
+function drawFigures() {
+  const { cluster, nodes, phase } = state.latest;
+  const up = nodes.filter(n => n.up);
+  const policies = [...new Set(up.map(n => n.policy))];
+  $("summary").textContent = up.length + " of " + nodes.length + " nodes up"
+    + (policies.length ? ", evicting with " + policies.join(" and ") : "")
+    + (phase ? ". Traffic right now: " + readable(phase) + "." : ".");
+  $("hit").textContent = percent(cluster.hit_ratio);
+  $("hit").classList.toggle("none", !isNumber(cluster.hit_ratio));
+  $("reads").textContent = rate(cluster.reads_per_s);
+  $("keys").textContent = held(cluster.size, cluster.capacity);
+  $("evictions").textContent = rate(cluster.evictions_per_s);
+  $("expirations").textContent = rate(cluster.expirations_per_s);
+}
+
+function stateIcon(up) {
+  return svg("svg", { viewBox: "0 0 14 14", "aria-hidden": "true" }, [
+    svg("circle", { cx: 7, cy: 7, r: 7, fill: up ? "var(--good)" : "var(--critical)" }),
+    svg("path", { d: up ? "M4 7.2l2.1 2.1L10 5.2" : "M4.8 4.8l4.4 4.4M9.2 4.8l-4.4 4.4",
+                  fill: "none", stroke: "#fff", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+  ]);
+}
+
+function meter(share) {
+  const width = isNumber(share) ? Math.min(Math.max(share, 0), 1) * 100 : 0;
+  return html("span", { class: "meter" }, html("i", { style: "width:" + width + "%" }));
+}
+
+function chosenBy(node) {
+  const parts = [["lru", "LRU", node.evictions_lru], ["lfu", "LFU", node.evictions_lfu], ["both", "both", node.evictions_agreed]];
+  const total = parts.reduce((sum, p) => sum + (isNumber(p[2]) ? p[2] : 0), 0);
+  if (!total) return ["–"];
+  const share = n => Math.round(n / total * 100) + "%";
+  return [
+    html("span", { class: "split" }, parts.filter(p => p[2] > 0).map(p =>
+      html("i", { class: "is-" + p[0], style: "flex:" + p[2] + " 1 0" }))),
+    html("small", {}, parts.map(p => p[1] + " " + share(p[2])).join(", ")),
+  ];
+}
+
+function drawNodes() {
+  $("nodes").replaceChildren(...state.latest.nodes.map(n => {
+    const cell = (label, content, cls) => html("td", { "data-label": label, class: cls || "" }, content);
+    return html("tr", { class: n.up ? "" : "down" }, [
+      html("th", { scope: "row" }, [n.id, html("small", {}, n.policy || "not seen yet")]),
+      html("td", { class: "state" }, [stateIcon(n.up), n.up ? "Up" : "Down"]),
+      cell("Keys held", [held(n.size, n.capacity), meter(n.size / n.capacity)]),
+      cell("Share of the ring", [percent(n.ring_share), meter(n.ring_share)]),
+      cell("Hit ratio since start", percent(n.gets ? n.hit_ratio : null)),
+      cell("Evictions", count(n.evictions)),
+      cell("Who chose the victims", chosenBy(n), "wide"),
+      cell("Expirations", count(n.expirations)),
+      cell("Running for", n.up ? duration(n.uptime_s) : "–"),
+    ]);
+  }));
+}
+
+/** Filled when opened, not every second: rows that keep moving can't be read. */
+function drawTable() {
+  if (!$("samples").open || !state.latest) return;
+  const ids = state.latest.nodes.map(n => n.id);
+  const heads = ["Time", "Traffic", "Hit ratio", ...ids.flatMap(id => [id + " LRU", id + " LFU"])];
+  const rows = visible().reverse().map(s => html("tr", {}, [
+    clock(s.t), s.phase ? readable(s.phase) : "–", percent(s.hit_ratio),
+    ...ids.flatMap(id => {
+      const w = (s.w_lru || {})[id];
+      return [weight(w), weight(isNumber(w) ? 1 - w : null)];
+    }),
+  ].map(text => html("td", {}, text))));
+  $("data").replaceChildren(
+    html("thead", {}, html("tr", {}, heads.map(h => html("th", { scope: "col" }, h)))),
+    html("tbody", {}, rows));
+}
+
+function draw() {
+  const samples = visible();
+  if (!samples.length) return;
+  drawFigures();
+  drawWeights(samples);
+  drawRatio(samples);
+  drawHover();
+  drawNodes();
+}
+
+$("range").addEventListener("change", event => { state.range = Number(event.target.value); draw(); drawTable(); });
+$("samples").addEventListener("toggle", drawTable);
+new ResizeObserver(draw).observe($("plots"));
+
+async function poll() {
+  const last = state.samples[state.samples.length - 1];
+  try {
+    const reply = await fetch("/api/stats?since=" + (last ? last.t : 0), { signal: AbortSignal.timeout(4000) });
+    if (!reply.ok) throw new Error("HTTP " + reply.status);
+    const { samples, ...latest } = await reply.json();
+    if (latest.t) state.latest = latest;  // a server that just restarted has no reading yet
+    state.samples = state.samples.concat(samples).slice(-KEEP);
+    $("lost").hidden = true;
+  } catch (error) {
+    $("lost").hidden = false;
+  }
+  $("page").classList.toggle("stale", !$("lost").hidden);
+  setTimeout(poll, 1000);
+  draw();
+}
+poll();
+</script>
+</body>
+</html>
