@@ -20,7 +20,7 @@ If the store fails during a write, nobody knows whether the write landed. The en
 
 ## Expiry
 
-Deadlines live in a heap in the engine. They are checked on every access and by a sweep every 100 ms. Rewriting a key's TTL leaves a stale heap entry behind, which is skipped when it surfaces, and the heap is rebuilt when stale entries outnumber live ones. Redis gets the same TTL as a backstop for the time when no node is running.
+Deadlines live in a heap in the engine. They are checked on every access and by a sweep every 100 ms. Rewriting a key's TTL leaves a stale heap entry behind, which is skipped when it surfaces. The heap is rebuilt when it grows past twice the number of resident keys (plus 64). Redis gets the same TTL as a backstop for the time when no node is running.
 
 Expired keys go before live ones. Otherwise a full cache would evict a useful key while a dead one held a slot.
 
@@ -34,9 +34,9 @@ The ring's tables are replaced as a whole when a node joins or leaves, so thread
 
 The client marks a node down after a connection error or a timeout and sends its keys to the next node on the ring. After two seconds one request tries the node again, while the others keep skipping it, so a dead node delays one request per interval instead of all of them. If every node is down, `get` returns None and the application goes to its origin.
 
-An error reply is different from an outage. A node that answers "wrong number of arguments" is healthy, and treating that as a failure would let one bad call take the cluster out of service.
+An error reply is different from an outage. A node that answers "wrong number of arguments" is healthy, and treating that as a failure would let one bad call take the cluster out of service. The exception is `store unavailable`, which a node sends when its Redis has failed. The client treats that as an outage. Each node also checks its Redis once a second and reports the result in `CACHE.STATS`, which is what the Docker health check looks at.
 
-Failover can serve stale data, because nodes don't replay the writes they missed. Fixing that needs versioned values or a write log, which seemed too much for a cache whose entries expire anyway.
+Failover can serve stale data in both directions. The node that was away missed some writes, and the node that stood in for it keeps the copies it took and may be asked for them in the next outage. Fixing that needs versioned values or a write log, which seemed too much for a cache whose entries expire anyway.
 
 ## Eviction accuracy
 
@@ -54,6 +54,19 @@ Training traces use seeds 1000 and 1001 and model selection uses 2000 and 2001. 
 | Neural network, 32 and 16 units | 0.54 | 53.8% |
 | Gradient boosting | 0.55 | not run |
 
-Gradient boosting predicts slightly better, but it took about 1 ms per eviction, which is too slow to use. The network is close to it and needs three small matrix products. Frequency, time since the first request and age carry nearly all of the signal, going by permutation importance.
+scikit-learn's gradient boosting predicts slightly better but took about 1 ms per eviction, too slow here. (The LRB authors report 30 µs for 64 candidates with their own setup, so that is a limit of this implementation.) The network is close to it and needs three small matrix products. Frequency, time since the first request and age carry nearly all of the signal, going by permutation importance.
 
 An early version had a leak. The policy's sampler and the trace generator were seeded with the same number, so the policy's "random" sample replayed the draws that decided which keys would be requested. They now use separate streams, and a test covers it.
+
+## Commands
+
+Nodes speak RESP2 and know these commands. Anything else gets a Redis-style error.
+
+| Group | Commands |
+|---|---|
+| Keys | `GET`, `SET` (with `EX` or `PX`), `DEL`, `EXISTS`, `DBSIZE`, `FLUSHDB`, `FLUSHALL` |
+| Expiry | `EXPIRE`, `PEXPIRE`, `TTL`, `PTTL`, `PERSIST` |
+| Connection | `PING`, `ECHO`, `SELECT 0`, `CLIENT`, `COMMAND`, `QUIT` |
+| Monitoring | `INFO`, `CACHE.STATS` (JSON), `CACHE.RESETSTATS` |
+
+There are no transactions, so redis-py's `pipeline()` needs `transaction=False`. Clients that insist on RESP3 won't connect.

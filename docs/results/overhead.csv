@@ -1,0 +1,6 @@
+policy,us_per_hit,us_per_eviction
+lru,0.17,0.38
+lfu,1.00,1.33
+arc,0.23,1.02
+lecar,1.05,1.82
+learned,1.20,41.39
