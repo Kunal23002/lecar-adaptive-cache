@@ -78,6 +78,7 @@ class Sampler:
             moved = [(0,) * len(COUNTERS)]
             nodes: List[Dict[str, Any]] = []
             for node_id, stats in replies.items():
+                store_down = stats is not None and not stats.get("store_ok", True)
                 if stats is not None:
                     moved.append(self._count_since_last(node_id, stats))
                     policy_stats = stats.get("policy_stats", {})
@@ -87,7 +88,8 @@ class Sampler:
                     }
                 nodes.append({
                     "id": node_id,
-                    "up": stats is not None,
+                    "up": stats is not None and not store_down,
+                    "store_down": store_down,
                     "ring_share": share.get(node_id, 0.0),
                     **self._last_seen.get(node_id, {}),
                 })

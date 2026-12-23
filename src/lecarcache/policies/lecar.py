@@ -49,6 +49,7 @@ class LeCaRPolicy(EvictionPolicy):
         learning_rate: float = 0.45,
         discount_rate: Optional[float] = None,
         history_size: Optional[int] = None,
+        initial_w_lru: float = 0.5,
         seed: int = 0,
     ) -> None:
         super().__init__(capacity)
@@ -62,12 +63,14 @@ class LeCaRPolicy(EvictionPolicy):
             raise ValueError("discount_rate must be in (0, 1]")
         if history_size < 1:
             raise ValueError("history_size must be at least 1")
+        if not MIN_WEIGHT <= initial_w_lru <= MAX_WEIGHT:
+            raise ValueError(f"initial_w_lru must be in [{MIN_WEIGHT}, {MAX_WEIGHT}]")
 
         self.learning_rate = learning_rate
         self.discount_rate = discount_rate
         self.history_size = history_size
-        self.w_lru = 0.5
-        self.w_lfu = 0.5
+        self.w_lru = initial_w_lru
+        self.w_lfu = 1.0 - initial_w_lru
 
         self._recency: OrderedDict[Key, None] = OrderedDict()  # least recent first
         self._frequency = FrequencyIndex()

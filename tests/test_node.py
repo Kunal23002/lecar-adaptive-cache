@@ -104,6 +104,7 @@ def test_info_and_cache_stats(client):
     assert stats.pop("uptime_s") >= 0
     assert stats == {
         "node": "node-1",
+        "store_ok": True,
         "policy": "lru",
         "capacity": 5,
         "size": 5,

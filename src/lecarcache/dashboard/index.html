@@ -578,7 +578,7 @@ function drawNodes() {
     const cell = (label, content, cls) => html("td", { "data-label": label, class: cls || "" }, content);
     return html("tr", { class: n.up ? "" : "down" }, [
       html("th", { scope: "row" }, [n.id, html("small", {}, n.policy || "not seen yet")]),
-      html("td", { class: "state" }, [stateIcon(n.up), n.up ? "Up" : "Down"]),
+      html("td", { class: "state" }, [stateIcon(n.up), n.up ? "Up" : n.store_down ? "Redis down" : "Down"]),
       cell("Keys held", [held(n.size, n.capacity), meter(n.size / n.capacity)]),
       cell("Share of the ring", [percent(n.ring_share), meter(n.ring_share)]),
       cell("Hit ratio since start", percent(n.gets ? n.hit_ratio : null)),

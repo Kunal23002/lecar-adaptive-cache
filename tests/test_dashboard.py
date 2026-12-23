@@ -100,7 +100,7 @@ def test_a_node_never_seen_is_listed_as_down():
     cluster.replies["a"] = None
     sampler = Sampler(cluster)
     sampler.sample()
-    assert sampler.snapshot()["nodes"] == [{"id": "a", "up": False, "ring_share": 1.0}]
+    assert sampler.snapshot()["nodes"] == [{"id": "a", "up": False, "store_down": False, "ring_share": 1.0}]
 
 
 def test_policies_without_weights_have_none(world):
@@ -236,3 +236,9 @@ def test_the_page_never_builds_markup_from_data_or_loads_anything_remote(server)
         assert risky not in page
     remote = set(re.findall(r"https?://[^\s\"']+", page))
     assert remote == {"http://www.w3.org/2000/svg"}
+
+
+def test_a_node_without_its_redis_is_not_shown_as_up(world):
+    nodes = {node["id"]: node for node in world.tick(a=node_stats(store_ok=False))["nodes"]}
+    assert (nodes["a"]["up"], nodes["a"]["store_down"]) == (False, True)
+    assert (nodes["b"]["up"], nodes["b"]["store_down"]) == (True, False)

@@ -41,6 +41,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--out", type=Path, default=OUTPUT)
     args = parser.parse_args(argv)
+    if not args.trace.is_file():
+        parser.error(f"{args.trace} does not exist; scripts/fetch_trace.sh downloads one")
 
     import pandas as pd
 

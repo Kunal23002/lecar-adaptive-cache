@@ -104,8 +104,12 @@ class ClusterClient:
         """
         result: Dict[str, Optional[Dict[str, Any]]] = {}
         for node_id in self.ring.nodes:
+            connection = self._connections.get(node_id)
             reply = self._call(node_id, "CACHE.STATS")
-            result[node_id] = None if reply is _FAILED else json.loads(reply)
+            result[node_id] = stats = None if reply is _FAILED else json.loads(reply)
+            if stats is not None and not stats.get("store_ok", True) and connection is not None:
+                # It answers, but every read and write would fail.
+                self._mark_down(node_id, connection)
         return result
 
     def add_node(self, node_id: str, address: str) -> None:

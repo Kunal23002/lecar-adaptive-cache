@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 import redis
 
+from lecarcache import cli
 from lecarcache.client import ClusterClient
 from lecarcache.resp import MAX_BULK
-from lecarcache.store import MemoryStore, StoreError
+from lecarcache.store import MemoryStore, RedisStore, StoreError
 
 NODES = ["node-1", "node-2", "node-3"]
 
@@ -402,3 +403,32 @@ def test_the_client_can_be_used_as_a_context_manager(cluster):
     addresses = {name: node.address for name, node in cluster.items()}
     with ClusterClient(addresses) as client:
         assert client.set("k", "v")
+
+
+@pytest.mark.redis
+def test_a_node_reports_that_its_redis_died_and_that_it_came_back(
+    start_node, make_client, private_redis, capsys
+):
+    node = start_node("node-1", make_store=lambda: RedisStore(private_redis.url, "node-1"))
+    client = make_client({"node-1": node})
+
+    def store_ok():
+        return client.stats()["node-1"]["store_ok"]
+
+    def wait_until(expected):
+        deadline = time.monotonic() + 8
+        while store_ok() is not expected:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+    assert store_ok()
+    private_redis.stop()
+    wait_until(False)
+    # Asking for stats must not send traffic back to a node that cannot serve it.
+    assert "node-1" in client._down_until
+    assert cli.main(["stats", "--nodes", f"node-1={node.address}"]) == 1
+    assert "its Redis does not answer" in capsys.readouterr().out
+
+    private_redis.start()
+    wait_until(True)
+    assert cli.main(["stats", "--nodes", f"node-1={node.address}"]) == 0

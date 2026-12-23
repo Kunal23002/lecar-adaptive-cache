@@ -16,6 +16,7 @@ from .store import StoreError
 log = logging.getLogger(__name__)
 
 SWEEP_INTERVAL = 0.1
+STORE_CHECK_INTERVAL = 1.0
 STOP_GRACE = 2.0
 _READ_SIZE = 64 * 1024
 _FLUSH_SIZE = 64 * 1024
@@ -41,6 +42,7 @@ class CacheNode:
         self._connections: Dict["asyncio.Task[None]", asyncio.StreamWriter] = {}
         self._idle: Set["asyncio.Task[None]"] = set()  # connections waiting for input
         self._stopping = False
+        self._store_ok = True
         self._started_at = 0.0
 
     @property
@@ -84,18 +86,23 @@ class CacheNode:
                 await asyncio.wait(stuck)
 
     async def _sweep_forever(self) -> None:
-        failing = False
+        next_check = 0.0
         # Not "while True": redis-py sends through asyncio.wait_for, which before
         # Python 3.12 can swallow the cancellation that stop() relies on.
         while not self._stopping:
             await asyncio.sleep(SWEEP_INTERVAL)
             try:
                 await self.engine.sweep()
-                failing = False
+                # A sweep with nothing to delete never reaches the store.
+                if time.monotonic() >= next_check:
+                    await self.engine.store.ping()
+                    next_check = time.monotonic() + STORE_CHECK_INTERVAL
+                    self._store_ok = True
             except Exception as error:
-                if not failing:  # log once per outage, not ten times a second
-                    log.warning("%s: sweep failed, will keep trying: %s", self.node_id, error)
-                failing = True
+                if self._store_ok:  # log once per outage, not ten times a second
+                    log.warning("%s: store failed, will keep trying: %s", self.node_id, error)
+                self._store_ok = False
+                next_check = 0.0
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
@@ -269,9 +276,12 @@ class CacheNode:
         )
 
     async def _cache_stats(self, args: List[bytes]) -> Any:
-        return json.dumps(
-            {**self.engine.stats(), "node": self.node_id, "uptime_s": round(self._uptime(), 3)}
-        )
+        return json.dumps({
+            **self.engine.stats(),
+            "node": self.node_id,
+            "store_ok": self._store_ok,
+            "uptime_s": round(self._uptime(), 3),
+        })
 
     async def _cache_reset_stats(self, args: List[bytes]) -> Any:
         self.engine.reset_stats()

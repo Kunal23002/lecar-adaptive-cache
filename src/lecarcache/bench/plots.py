@@ -8,8 +8,9 @@ of them.
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional, Sequence
 
 import matplotlib
 
@@ -161,7 +162,9 @@ def latency_chart(mode: str) -> None:
     _style(theme)
     mean = pd.read_csv(RESULTS / "latency.csv").groupby(["workload", "policy"]).mean_ms.mean()
     workloads = [w for w in WORKLOAD_TITLES if w in mean.index.get_level_values(0)]
-    figure, axes = plt.subplots(1, len(workloads), figsize=(9.6, 2.9), sharex=True, sharey=True)
+    figure, axes = plt.subplots(1, len(workloads), figsize=(9.6, 2.9), sharex=True, sharey=True,
+                                squeeze=False)
+    axes = axes[0]
     for axis, workload in zip(axes, workloads):
         _bars(axis, [mean[workload, p] for p in POLICIES], theme, "{:.2f} ms")
         axis.set_title(WORKLOAD_TITLES[workload], loc="left", fontweight="bold", fontsize=12)
@@ -171,7 +174,8 @@ def latency_chart(mode: str) -> None:
     _save(figure, "latency", mode)
 
 
-def main() -> None:
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    argparse.ArgumentParser(description="Redraw the README charts.").parse_args(argv)
     for mode in THEMES:
         hit_ratio_chart(mode)
         adaptation_chart(mode)

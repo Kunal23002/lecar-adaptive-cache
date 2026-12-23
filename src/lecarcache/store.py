@@ -45,6 +45,9 @@ class Store(Protocol):
     async def clear(self) -> None:
         ...
 
+    async def ping(self) -> None:
+        """Raise StoreError if the store cannot serve requests."""
+
     async def close(self) -> None:
         ...
 
@@ -95,6 +98,9 @@ class MemoryStore:
 
     async def clear(self) -> None:
         self._items.clear()
+
+    async def ping(self) -> None:
+        pass
 
     async def close(self) -> None:
         pass
@@ -171,6 +177,10 @@ class RedisStore:
                 cursor, names = await self._scan_batch(cursor or 0)
                 if names:
                     await self._redis.delete(*names)
+
+    async def ping(self) -> None:
+        with _store_errors():
+            await self._redis.ping()
 
     async def close(self) -> None:
         await self._redis.aclose()

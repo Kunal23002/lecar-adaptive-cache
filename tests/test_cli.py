@@ -206,6 +206,15 @@ def test_simulate_prints_every_policy(capsys):
     assert all(float(rows[name][1]) <= best for name in cli.POLICY_NAMES)
 
 
+def test_demo_nodes_move_to_free_ports_when_theirs_are_taken():
+    # Whether or not another process holds 7001 already, it is taken from here on.
+    with cli.LocalNodes(1, "lru", 5) as first, cli.LocalNodes(1, "lru", 5) as second:
+        assert first.addresses["node-1"] != second.addresses["node-1"]
+        for nodes in (first, second):
+            with ClusterClient(nodes.addresses) as client:
+                assert client.set("k", "v") and client.get("k") == b"v"
+
+
 def test_demo_runs_everything_in_one_process():
     demo = lecar("demo", "--port", "0", "--rate", "300")
     try:

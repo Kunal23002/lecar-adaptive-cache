@@ -159,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     simulate.add_argument("--seed", type=non_negative_int, default=0, help="trace seed")
 
     stats = command("stats", run_stats,
-                    "Print what every node reports. Exits 1 if any of them is down.")
+                    "Print what every node reports. Exits 1 if any of them can't serve requests.")
     add_nodes(stats)
     return parser
 
@@ -267,7 +267,11 @@ def run_dashboard(args: argparse.Namespace) -> int:
 
 
 class LocalNodes:
-    """In-memory nodes on free ports, run by an event loop in a background thread."""
+    """In-memory nodes, run by an event loop in a background thread.
+
+    They take the ports of ``DEFAULT_NODES``, so the other commands find them, or
+    any free port where one of those is taken.
+    """
 
     def __init__(self, count: int, policy: str, capacity: int) -> None:
         self._loop = asyncio.new_event_loop()
@@ -281,8 +285,12 @@ class LocalNodes:
 
         async def start() -> None:
             for i in range(1, count + 1):
-                node = make_node(f"node-{i}", "127.0.0.1", 0, policy, capacity)
-                await node.start()
+                node = make_node(f"node-{i}", "127.0.0.1", 7000 + i, policy, capacity)
+                try:
+                    await node.start()
+                except OSError:
+                    node = make_node(f"node-{i}", "127.0.0.1", 0, policy, capacity)
+                    await node.start()
                 self._nodes.append(node)
                 self.addresses[node.node_id] = f"127.0.0.1:{node.port}"
 
@@ -358,13 +366,16 @@ def run_stats(args: argparse.Namespace) -> int:
         if stats is None:
             print(f"{node_id:<12}down")
             continue
+        if not stats["store_ok"]:
+            print(f"{node_id:<12}up, but its Redis does not answer")
+            continue
         weights = [stats["policy_stats"].get(name) for name in ("w_lru", "w_lfu")]
         print(columns.format(
             node_id, stats["policy"], f"{stats['size']}/{stats['capacity']}",
             f"{share[node_id]:.1%}", f"{stats['hit_ratio']:.3f}", stats["evictions"],
             stats["expirations"], *("-" if w is None else f"{w:.3f}" for w in weights),
         ))
-    answered = [stats for stats in replies.values() if stats is not None]
+    answered = [stats for stats in replies.values() if stats is not None and stats["store_ok"]]
     gets = sum(stats["gets"] for stats in answered)
     ratio = sum(stats["hits"] for stats in answered) / gets if gets else 0.0
     print(f"\n{len(answered)} of {len(replies)} nodes up, {gets} reads, hit ratio {ratio:.3f}")
