@@ -1,0 +1,7 @@
+feature,importance_mean,importance_std
+log_frequency,0.9999,0.0006
+log_time_since_first,0.8044,0.0015
+log_age,0.4471,0.0006
+never_rerequested,0.1134,0.0003
+log_mean_gap,0.0075,0.0001
+log_last_gap,0.0015,0.0000
