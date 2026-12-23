@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lecarcache"
+version = "0.1.0"
+description = "A distributed key-value cache that learns whether to evict by recency or by frequency"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.21", "redis>=5.0.1"]
+
+[project.optional-dependencies]
+bench = ["pandas>=1.4", "matplotlib>=3.5", "scikit-learn>=1.1"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+lecar = "lecarcache.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+lecarcache = ["policies/model.json", "dashboard/*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["redis: needs a redis-server binary (on PATH or in $REDIS_SERVER)"]
