@@ -126,7 +126,7 @@ The gaps are much smaller here. LeCaR is level with LRU or a fraction of a point
 
 ### Which one to use
 
-ARC is the safest default: it beat LeCaR everywhere, needs no training and has nothing to tune. LFU is enough if popularity really is steady. LeCaR's strength is that you can see what it is doing, because two numbers say which rule it trusts at any moment and its history says why. The learned policy pays off only when a miss is slow or costly.
+ARC is the safest default: it beat LeCaR in every test here, needs no training and has nothing to tune. LFU is enough if popularity really is steady. LeCaR's strength is that you can see what it is doing, because two numbers say which rule it trusts at any moment and its history says why. The learned policy pays off only when a miss is slow or costly.
 
 ## How it works
 
